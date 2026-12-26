@@ -1,421 +1,535 @@
 /*
- * To change this license header, choose License Headers in Project Properties.
- * To change this template file, choose Tools | Templates
- * and open the template in the editor.
+ * File:   backEnd.c
+ * Logica del juego: transito, rio, nenufares y niveles.
  */
+
+#include <stdlib.h>
+#include <stdio.h>
+#include <math.h>
 
 #include "backEnd.h"
 #include "winCond.h"
 
 #ifndef RASPI
-    #include "display_settings.h"
-    #define INC_RATE 0.1
+    #include "make.h"
+    #include "sound.h"
 #endif
-#include <stdlib.h>
-#include "stdio.h"
+
+#define INC_RATE 0.05       //aumento de velocidad por nivel
+//Topes de dificultad: con mas velocidad o mas vehiculos (ver max_rep) hay momentos en que no queda
+//ningun camino para cruzar la calle
+#define MAX_SPEED_UP 1.25
+#define MAX_LEVEL 100
 
 #define VEL(v) ((v)*(3.0/60)/20.0)
 
+//Velocidades en cuadraditos por paso de simulacion
 #ifdef RASPI
     #define X_CAR_SPEED 30
     #define X_BOAT_SPEED 6
+    #define FROG_MIN_X 0.0
+    #define FROG_MAX_X 15.99
+    #define LILY_TOLERANCE 0.5
 #else
-    #define X_CAR_SPEED 0.8
-    #define X_BOAT_SPEED 0.8
+    #define X_CAR_SPEED 7.2
+    #define X_BOAT_SPEED 3.6
+    #define FROG_MIN_X -0.5
+    #define FROG_MAX_X 15.5
+    #define LILY_TOLERANCE 0.7      //que tan lejos del centro del nenufar se puede caer
+
+    //Ciclo de las tortugas que se hunden
+    #define TURTLE_CYCLE   (7 * TICKS_PER_SEC)
+    #define TURTLE_WARN_AT (4 * TICKS_PER_SEC)
+    #define TURTLE_DIVE_AT (TURTLE_WARN_AT + 3 * TICKS_PER_SEC / 2)
+
+    #define FLY_TICKS (5 * TICKS_PER_SEC)
 #endif
 
-void free_memory(world_t *sim, int flag)
+static void move_traffic(world_t* sim);
+static void check_lily(world_t* sim);
+static void check_level_complete(world_t* sim);
+static int touches(const world_t* sim, int macro_type, int k);
+static int find_boat(const world_t* sim, int* type, int* rep);
+static int in_water(const world_t* sim);
+
+#ifndef RASPI
+static void update_fly(world_t* sim);
+static int on_croc_head(const world_t* sim, int macro_type, int k);
+#endif
+
+static float random01(void)
 {
-    int i;
-    if(flag)
-    {
-        free(sim->objetos[FROG].x);
-    }
-    for ( i = 1; i < OBJ_MAX; i++)
-    {
-        free(sim->objetos[i].x);  //libero la memoria solicitada con mmalloc en la funcion initialize_objects
-        printf("Libere\tcorrectamente\tlas\tx\tde :\t%d\n", i);
-    }
+    return rand() / (RAND_MAX + 1.0f);
 }
 
 void initialize_objects(world_t* sim)
 {
-    srand(time(0));
+    static const float speed[OBJ_MAX] = {0, X_CAR_SPEED * VEL(5), X_CAR_SPEED * VEL(5),
+                        X_CAR_SPEED * VEL(9), X_CAR_SPEED * VEL(5), X_CAR_SPEED * VEL(5), X_BOAT_SPEED * VEL(5),
+                        X_BOAT_SPEED * VEL(5), X_BOAT_SPEED * VEL(5), X_BOAT_SPEED * VEL(5)};
+    //Sentido de cada carril en el primer nivel
+    static const int direction[OBJ_MAX] = {1, -1, 1, -1, -1, 1, -1, 1, -1, 1};
+    static const int coor_y[OBJ_MAX] = {ROW_START, 13, 12, 11, 10, 9, 7, 6, 5, 4};
+
+    //Cantidad de copias en el primer nivel, maximo de copias y ancho de cada objeto
+    #ifndef RASPI
+        static const int base_rep[OBJ_MAX] = {1, 3, 3, 1, 4, 3, 3, 3, 3, 3};
+        static const int max_rep[OBJ_MAX] = {1, 4, 3, 2, 4, 3, 3, 3, 3, 3};
+        static const int squares[OBJ_MAX] = {1, 1, 1, 1, 1, 2, 3, 3, 3, 3};
+    #else
+        static const int base_rep[OBJ_MAX] = {1, 3, 0, 1, 0, 3, 3, 3, 3, 3};
+        static const int max_rep[OBJ_MAX] = {1, 4, 0, 2, 0, 3, 3, 3, 3, 3};
+        static const int squares[OBJ_MAX] = {1, 1, 1, 1, 1, 2, 5, 5, 5, 5};
+    #endif
+
+    int i, k;
+    int river_sign = (rand() % 2) ? 1 : -1;
 
     sim->lives = CANT_DE_VIDAS;
     if(sim->nivel == 0)
     {
         sim->points = 0;
     }
-    
 
-    sim->lily[0] = 0;
-    sim->lily[1] = 0;
-    sim->lily[2] = 0;
-    sim->lily[3] = 0;
-    sim->lily[4] = 0;
-    sim->lily[5] = 0;
-
-    float speed[OBJ_MAX] = {VEL(5), -X_CAR_SPEED * VEL(5), X_CAR_SPEED * VEL(5),
-                        - X_CAR_SPEED * VEL(9), - X_CAR_SPEED * VEL(5),X_CAR_SPEED * VEL(5), - X_BOAT_SPEED * VEL(5), 
-                        X_BOAT_SPEED * VEL(5), - X_BOAT_SPEED * VEL(5), X_BOAT_SPEED * VEL(5)};     
-                        //Arreglo que contendrá en cada columna las respectivas velocidades de los objetos.
-
-    int separation[OBJ_MAX] = { 0, 4, 4, 7, 4, 5, 6, 6, 6, 7 };      //Arreglo que contendrá en cada columna las respectivas separaciones 
-                                                                    //q posseen entre si los objetos de misma clase
-    int coor_y[OBJ_MAX] = {0, 13, 12, 11, 10, 9, 7, 6, 5, 4};
-
-    #ifndef RASPI
-        int screen_rep[OBJ_MAX] = { 0, 3, 3, 1, 4, 3, 3, 3, 3, 3 };      //Arreglo asociado que guarda cuantas veces aparece el objeto por pantalla
-        int squares_cant[OBJ_MAX] = {1,1,1,1,1,2,3,3,3,3};
-    #else
-        int screen_rep[OBJ_MAX] = { 0, 3, 0, 1, 0, 3, 3, 3, 3, 3 };      //Arreglo asociada que guarda cuantas veces aparece el objeto por pantalla
-        int squares_cant[OBJ_MAX] = {1,1,1,1,1,2,5,5,5,5};
-    #endif
-    
-    int i, j;
-    if(sim->nivel >= 1)
+    for(i = 0; i < CANT_LILYS; i++)
     {
-        for(j = 1; j < OBJ_MAX; j++)
+        sim->lily[i] = 0;
+    }
+
+    float speed_up = pow(1 + INC_RATE, sim->nivel);
+    if(speed_up > MAX_SPEED_UP)
+    {
+        speed_up = MAX_SPEED_UP;
+    }
+
+    for(i = CAR1; i < OBJ_MAX; i++)
+    {
+        object_t* obj = &sim->objetos[i];
+        int sign = direction[i];
+        int rep = base_rep[i];
+
+        if(sim->nivel >= 1)
         {
-            int max = rand()%1 +1;
-            int sign = 1;
-            for(i = 0; i < max; i++)
+            if(i > TRUCK)
             {
-                sign *= -1;     //Generación aleatoria de un signo ( +1 o -1), para decidir un sentido aleatorio de las velocidades
+                //En el rio las filas vecinas siempre van en sentidos opuestos: con el mismo sentido y
+                //la misma velocidad sus botes podrian no alinearse nunca, y no se podria cruzar
+                sign = direction[i] * river_sign;
+                rep = rand() % 2 + 2;       //botes: minimo 2, maximo 3
             }
-            speed[j] = sign* (sim->objetos[j].speed + INC_RATE*(sim->objetos[j].speed)); //incremetno de 10% en la velocidad por cada nivel
-            
-            if(j <= TRUCK && j != CAR3) //si estoy en zona de coches
+            else if(rep != 0)
             {
-                if(screen_rep[j] != 0)  //el vehiculo existe (repeticion != 0)
-                    screen_rep[j] = rand() %3 + 1;  //minimo 1 maximo 3
-            }            
-            else if(j == CAR3 && screen_rep[j])  //Si es un "auto veloz" 
-            {
-                if(screen_rep[j] != 0)  //el vehiculo existe (repeticion != 0)
-                    screen_rep[j] = rand() % 2 + 1; //minimo 1 maximo 2
+                sign = (rand() % 2) ? 1 : -1;
+                rep += sim->nivel / 2 + rand() % 2;     //cada vez mas transito, nunca menos que al principio
+                if(rep > max_rep[i])
+                {
+                    rep = max_rep[i];
+                }
             }
-            else if(j <= TRONCO2 && j < TRUCK)      //zona de botes
-            {
-                screen_rep[j] = rand() % 2 + 2; //minimo 2 maximo 3
-            }
-            
+        }
+
+        obj->y = coor_y[i];
+        obj->speed = sign * speed[i] * speed_up;
+        obj->cant_squares = squares[i];
+        obj->screen_rep = rep;
+
+        //Se divide el carril en partes iguales y cada copia cae en un lugar al azar de la suya,
+        //dejando siempre el espacio minimo con la siguiente
+        int min_sep = (i < TRUCK) ? MIN_SEP_CAR : (i == TRUCK) ? MIN_SEP_TRUCK : MIN_SEP_BOAT;
+        float slot = rep ? (float)(16 + squares[i]) / rep : 0;
+        float margin = slot - squares[i] - min_sep;
+        if(margin < 0)
+        {
+            margin = 0;
+        }
+        for(k = 0; k < rep; k++)
+        {
+            obj->x[k] = k * slot + random01() * margin - squares[i];
         }
     }
-    for(i = 1; i < OBJ_MAX; i++)
-    {
-        sim->objetos[i].separation = separation[i];
-        sim->objetos[i].y = coor_y[i];
-        sim->objetos[i].speed = speed[i];
-        sim->objetos[i].cant_squares = squares_cant[i];
-        sim->objetos[i].screen_rep = screen_rep[i];
-        sim->objetos[i].x = (float*) malloc((sim->objetos[i].screen_rep) * sizeof(float)); // creo una especie de arreglo que contendra la coordenada en X de cada copia de este objeto.
-        sim->objetos[i].x[0] =  (rand()%17);            //se designa la coordenada x de la primer variacion del objeto de manera aleatoria con un numero <= 16;
 
-        int k;
-        
-        for(k = 1; k < sim->objetos[i].screen_rep; k++)
-        {
-            if(sim->objetos->screen_rep != 0)
-            {
-                sim->objetos[i].x [k] = (int) (sim->objetos[i].x [k-1] + sim->objetos[i].separation) % 17; 
-                //inicializo los valores de cada coordenada x del objeto, separadas homogeneamente
-            
-            }
-            
-        }
-        
-        evaluate_sep(sim, i);
+    sim->objetos[FROG].cant_squares = 1;
+    sim->objetos[FROG].screen_rep = 1;
+    rePositionFrog(sim);
 
-       
-        #ifndef RASPI
-        /********************************************************************************************/
-            if(load_image(sim, 0, i))
-            {
-                printf("Fallé inicializando el bitmap del objeto[ %d ] en el nivel\n", i);
-            }
-        /********************************************************************************************/
-        #endif
-    }
-    sim->objetos[FROG].x = (float*) malloc(sizeof(float));
-    sim->objetos[FROG].x [0] = 8;
-    sim->objetos[FROG].speed = 0;
-    sim->onBoard = 0;
-    
     #ifndef RASPI
-    /***************************************/
-        load_image(sim, 0, GAME);
-        load_image(sim, sim->frogChosen, FROG);
-        load_image(sim, sim->frogChosen, FROG2);
-        
-        
-        int i_menus;
-        for(i_menus = MAIN_MENU; i_menus <= PAUSE_MENU; ++i_menus )
-            load_image(sim, 0, i_menus);
-    /***************************************/
+        sim->dying_ticks = 0;
+        sim->banner_ticks = 0;
+        sim->fly_lily = -1;
+        sim->fly_ticks = FLY_TICKS;
+        assign_images(sim);
     #endif
-
-    printf("Se inicilizaron todos los objetos correctamente en el nivel\t%d\n", sim->nivel);
-    
-    return;
 }
 
 
 void move_objects(world_t* sim)
 {
-    if(!(sim->objetos[FROG].speed))
-        sim->onBoard = 0;
-        
-    if( (sim->objetos[FROG].y <= sim->objetos[TORTU1].y) && (sim->objetos[FROG].y >= sim->objetos[TRONCO2].y)   )   //Si la rana se halla en la zona de agua
-    {
-        if(collide(sim) && !(sim->onBoard))
+    object_t* frog = &sim->objetos[FROG];
+
+    move_traffic(sim);
+
+    #ifndef RASPI
+        sim->tick++;
+        if(sim->hop_ticks > 0)
         {
-            int i;
-            for(i = TORTU1; i < OBJ_MAX; i++)
+            sim->hop_ticks--;
+        }
+        if(sim->dying_ticks > 0)        //la rana no participa hasta que termine la animacion
+        {
+            if(--sim->dying_ticks == 0)
             {
-                if(sim->objetos[i].y == sim->objetos[FROG].y)
-                {  
-                    sim->onBoard = 1;
-                    sim->objetos[FROG].speed = sim->objetos[i].speed;   //la rana se mueve con la velocidad de el bote
-                }
+                finishDeath(sim);
             }
+            return;
         }
-    }
-    else
-    {
-        sim->objetos[FROG].x[0] = (int) (0.5 + sim->objetos[FROG].x[0]);  //La rana no se halla en un bote su coordenada x debe ser un numero entero entre 0 y 15. 
-        sim->objetos[FROG].speed = 0;
-    }
-    
-    int i,k;
-    for ( i = 1; i < OBJ_MAX; i++)
-    {
-        for(k = 0; k < sim->objetos[i].screen_rep; k++)
+        if(--sim->time_left <= 0)
         {
-            sim->objetos[i].x [k] += (sim->objetos[i].speed);     //aumento la posicion en x speed veces
+            killFrog(sim, DEATH_TIME);
+            return;
+        }
+        update_fly(sim);
+    #endif
 
-            if(sim->objetos[i].speed > 0 && sim->objetos[i].x [k]> 16)
-            {
-                sim->objetos[i].x [k] = (-1)*(sim->objetos[i].cant_squares);  //si salio de la pantalla por el lado derecho, lo corro su ancho a la izquierda del mapa
-            }
-            else if( sim->objetos[i].speed < 0 && sim->objetos[i]. x [k] < (-1)*(sim->objetos[i].cant_squares))
-            {
-                sim->objetos[i].x [k] = 16 + sim->objetos[i].cant_squares; // si salio de la pantalla por el lado izq, lo corro su ancho para el lado derecho
-            }
-        }
-    }
-    
-    if(sim->objetos[FROG].speed + sim->objetos[FROG].x[0] >= 16 || sim->objetos[FROG].speed + sim->objetos[FROG].x[0] < 0)
+    if(in_water(sim))
     {
-        rePositionFrog(sim);
-    }
-    else
-    {
-        sim->objetos[FROG].x[0] += sim->objetos[FROG].speed;
-    }
-       
-    if(sim->objetos[FROG].y == 3)
-    {
-        if(sim->objetos[FROG].x[0] == 2)
-        {
-            sim->lily[0] = 1;
-            sim->lives++;   //suma vidas para compensar lo de abajo
-            sim->points += 20;
-            rePositionFrog(sim);
-        }
-        else if(sim->objetos[FROG].x[0] == 4)
-        {
-            sim->lily[1] = 1;
-            sim->lives++;   //suma vidas para compensar lo de abajo
-            sim->points += 20;
-            rePositionFrog(sim);
-        }
-        else if(sim->objetos[FROG].x[0] == 6)
-        {
-            sim->lily[2] = 1;
-            sim->lives++;   //suma vidas para compensar lo de abajo
-            sim->points += 20;
-            rePositionFrog(sim);
-        }
-        else if(sim->objetos[FROG].x[0] == 8)
-        {
-            sim->lily[3] = 1;
-            sim->lives++;   //suma vidas para compensar lo de abajo
-            sim->points += 20;
-            rePositionFrog(sim);
-        }
-        else if(sim->objetos[FROG].x[0] == 10)
-        {
-            sim->lily[4] = 1;
-            sim->lives++;   //suma vidas para compensar lo de abajo
-            sim->points += 20;
-            rePositionFrog(sim);
-        }
-        else if(sim->objetos[FROG].x[0] == 12)
-        {
-            sim->lily[5] = 1;
-            sim->lives++;   //suma vidas para compensar lo de abajo
-            sim->points += 20;
-            rePositionFrog(sim);
-        }                 
-        /*
-        for(j = 0; j < 6; j++)  //Deteccion de los lilypads
-        {
-            
-            if(sim->objetos[FROG].x[0] == (2 + 2*j))
-            {
-                sim->lily[j] = 1;
+        int type, rep;
 
-                sim->lives++;   //suma vidas para compensar lo de abajo
-
-                sim->points += 20;
-                rePositionFrog(sim);
-            }
-        }
-        */
-    }
-
-    if(sim->lily[0] && sim->lily[1] && sim->lily[2] && sim->lily[3] && sim->lily[4] && sim->lily[5])    //Si junto todas las ranas
-    {
-        sim->nivel++;
-        sim->points +=100;
-
-        rePositionFrog(sim);
-        sim->lives = CANT_DE_VIDAS;
-
-        free_memory(sim, 0);
-        if(sim->nivel > 100)
+        if(!frog->speed)
         {
-            sim->menu_status = MAIN_MENU;
+            sim->onBoard = 0;
+        }
+        frog->x[0] += frog->speed;      //la rana se mueve con el bote
+
+        if(frog->x[0] < FROG_MIN_X || frog->x[0] > FROG_MAX_X)     //el bote la saco de la pantalla
+        {
+            killFrog(sim, DEATH_WATER);
+            return;
+        }
+        if(find_boat(sim, &type, &rep))
+        {
             #ifdef RASPI
-            //indica q el jugador GANO
-            sim->key_pressed = WIN; 
+            if(!sim->onBoard)
             #endif
-            sim->nivel = 0;
-        }
-        initialize_objects(sim);
-    }
-    
-    
+                frog->speed = sim->objetos[type].speed;
+            sim->onBoard = 1;
 
-    if(collide(sim) && (sim->objetos[FROG].y >= sim->objetos[TRUCK].y) )    //detecta choque
-    {
-        rePositionFrog(sim);
-        if(sim->lives <= 0 )
-        {
-            //DESDE ACA SALTO A INITIALIZE OBJETCS Y LIVES LLEGA A 0
-            sim->redraw = 1;   //se arranca a reasignar
-            gameOver(sim);
-            resetFrog(sim);
-             sim->redraw = 0;   //se termino de redibujar
+            #ifndef RASPI
+            if(on_croc_head(sim, type, rep))
+            {
+                killFrog(sim, DEATH_CROC);
+            }
+            #endif
+            return;
         }
-    }
-    else if( (!collide(sim)) && (sim->objetos[FROG].y >= sim->objetos[TRONCO2].y) //rana ahogada
-            && (sim->objetos[FROG].y <= sim->objetos[TORTU1].y) && !(sim->onBoard))
-    {
-        rePositionFrog(sim);
-        if(sim->lives <= 0 )
+        #ifdef RASPI
+        if(sim->onBoard)        //en la matriz de leds, una vez a bordo no se cae
         {
-            sim->redraw = 1;
-            gameOver(sim);
-            resetFrog(sim);
-            sim->redraw = 0;
+            return;
+        }
+        #endif
+        killFrog(sim, DEATH_WATER);
+        return;
+    }
+
+    sim->onBoard = 0;
+    frog->speed = 0;
+
+    if(frog->y == ROW_LILY)
+    {
+        check_lily(sim);
+        return;
+    }
+
+    //En tierra la coordenada x es un numero entero entre 0 y 15
+    frog->x[0] = (int)(frog->x[0] + 0.5);
+    if(frog->x[0] > 15)
+    {
+        frog->x[0] = 15;
+    }
+
+    if(collide(sim))
+    {
+        killFrog(sim, DEATH_CAR);
+    }
+}
+
+
+static void move_traffic(world_t* sim)
+{
+    int i, k;
+    for(i = CAR1; i < OBJ_MAX; i++)
+    {
+        object_t* obj = &sim->objetos[i];
+        float lap = 16 + obj->cant_squares;     //recorrido completo: la pantalla mas el ancho del objeto
+
+        for(k = 0; k < obj->screen_rep; k++)
+        {
+            obj->x[k] += obj->speed;
+
+            //Al salir por un lado entra por el otro, sin perder la separacion con los demas
+            if(obj->speed > 0 && obj->x[k] >= 16)
+            {
+                obj->x[k] -= lap;
+            }
+            else if(obj->speed < 0 && obj->x[k] <= -obj->cant_squares)
+            {
+                obj->x[k] += lap;
+            }
         }
     }
 }
 
 
-void evaluate_sep(world_t* sim, int macro_type)
+//Resuelve la llegada de la rana a la fila de los nenufares
+static void check_lily(world_t* sim)
 {
-    int k, min_sep, modulo, flag = 0;
-    
-    if( macro_type < TRUCK)
+    object_t* frog = &sim->objetos[FROG];
+    int i;
+
+    for(i = 0; i < CANT_LILYS; i++)
     {
-        //esta variable contiene la separacion minima que establecimos deben tener los vehiculos
-        min_sep = MIN_SEP_CAR;      
-    }
-    else if(macro_type == TRUCK)
-    {
-        //esta variable contiene la separacion minima que establecimos deben tener los vehiculos
-        min_sep = MIN_SEP_TRUCK;    
-    }
-    else
-    {
-        //esta variable contiene la separacion minima que establecimos deben tener los vehiculos
-        min_sep = MIN_SEP_BOAT; 
-    }
-    
-    //recorre todas las variaciones del vehiculo
-    for(k = 1; k < sim->objetos[macro_type].screen_rep; k++)        
-    {
-        //evalua separacion de vehiculos entre si
-        modulo = sim->objetos[macro_type].x[k] - sim->objetos[macro_type].x[k - 1];     
-        if(modulo < 0)
+        //Los nenufares estan en x = 2, 4, 6, 8, 10 y 12
+        if(!sim->lily[i] && fabs(frog->x[0] - (2 + 2*i)) <= LILY_TOLERANCE)
         {
-            modulo *= -1;
-        }
-        
-        if(modulo < min_sep)
-        {
-            flag = 1;       //indica que no estan lo suficientemente espaciados
+            sim->lily[i] = 1;
+            sim->points += POINTS_LILY;
+            #ifndef RASPI
+                sim->points += sim->time_left / TICKS_PER_SEC;      //un punto por segundo restante
+                if(sim->fly_lily == i)
+                {
+                    sim->points += POINTS_FLY;
+                    sim->fly_lily = -1;
+                    sim->fly_ticks = FLY_TICKS;
+                }
+                play_sound(sim, MENU_SELECT_SOUND);
+            #endif
+            rePositionFrog(sim);
+            check_level_complete(sim);
+            return;
         }
     }
-    
-    //comparo el primero con el ultimo
-    modulo = sim->objetos[macro_type].x[k-1] - sim->objetos[macro_type].x[0];     
-    
-    if(modulo < 0)
+
+    #ifndef RASPI
+        killFrog(sim, DEATH_BANK);      //cayo en la orilla o en un nenufar ocupado
+    #endif
+}
+
+
+static void check_level_complete(world_t* sim)
+{
+    int i;
+    for(i = 0; i < CANT_LILYS; i++)
     {
-        modulo *= -1;
-    }
- 
-    if(modulo < min_sep)        //si no estan lo suficiente separados, prendo el flag
-    {
-        flag = 1;
-    }
- 
-    if(flag)
-    {
-        sim->objetos[macro_type].x[0] = 0;
-        
-        for(k = 1; k < sim->objetos[macro_type].screen_rep; k++)
+        if(!sim->lily[i])
         {
-             //inicializo los valores de cada coordenada x del objeto, separadas homogeneamente
-            sim->objetos[macro_type].x [k] = (int) (sim->objetos[macro_type].x [k-1] + sim->objetos[macro_type].separation) % 17;
-            
+            return;
         }
     }
+
+    sim->nivel++;
+    sim->points += POINTS_LEVEL;
+
+    if(sim->nivel > MAX_LEVEL)
+    {
+        #ifdef RASPI
+            sim->menu_status = MAIN_MENU;
+            sim->key_pressed = WIN;     //indica q el jugador GANO
+            sim->nivel = 0;
+        #else
+            gameOver(sim);              //guarda el puntaje y muestra el ranking
+            return;
+        #endif
+    }
+    initialize_objects(sim);
+
+    #ifndef RASPI
+        sim->banner_ticks = BANNER_TICKS;
+        play_sound(sim, WIN_SOUND);
+    #endif
+}
+
+
+static int in_water(const world_t* sim)
+{
+    int y = sim->objetos[FROG].y;
+    return y <= sim->objetos[TORTU1].y && y >= sim->objetos[TRONCO2].y;
+}
+
+
+//Indica si la rana toca la copia k del objeto
+static int touches(const world_t* sim, int macro_type, int k)
+{
+    const object_t* obj = &sim->objetos[macro_type];
+    float frog_x = sim->objetos[FROG].x[0];
+
+    if(obj->y != sim->objetos[FROG].y)
+    {
+        return 0;
+    }
+
+    #ifdef RASPI
+        //En la matriz de leds se compara led a led
+        int i;
+        for(i = 0; i < obj->cant_squares; i++)
+        {
+            if((int)frog_x == (int)round_if(obj->x[k] + i, obj->speed))
+            {
+                return 1;
+            }
+        }
+        return 0;
+    #else
+        if(macro_type > TRUCK)      //en un bote alcanza con que este apoyado el centro de la rana
+        {
+            return frog_x + 0.5 >= obj->x[k] && frog_x + 0.5 <= obj->x[k] + obj->cant_squares;
+        }
+        //con los vehiculos se perdonan los roces
+        return frog_x + 0.8 > obj->x[k] && frog_x + 0.2 < obj->x[k] + obj->cant_squares;
+    #endif
 }
 
 
 int collide(world_t* sim)
 {
-
-    int macro_type, i, k, value = 0;
-    float n;        //coordenada x del vehiculo
-
-    for (macro_type = 1; macro_type < OBJ_MAX; macro_type++)
+    int macro_type, k;
+    for(macro_type = CAR1; macro_type <= TRUCK; macro_type++)
     {
-        if(sim->objetos[macro_type].y == sim->objetos[FROG].y)      //si estan en la misma linea
+        for(k = 0; k < sim->objetos[macro_type].screen_rep; k++)
         {
-            for(k = 0; k < sim->objetos[macro_type].screen_rep; k++)
+            if(touches(sim, macro_type, k))
             {
-                for(i = 0; i < sim->objetos[macro_type].cant_squares; i++ )    //evaluo choque
-                {
-                    
-                    n = round_if(sim->objetos[macro_type].x[k] + i, sim->objetos[macro_type].speed);  //evalua la coordenada x del vehiculo, y en base a su velocidad,
-                                                                                                //decide si aanzarlo un bloque en el bitmap o no
-                    if((int)sim->objetos[FROG].x[0] == (int)n)
-                    {
-                        value++;      //hubo colisión
-                    }
-                }
+                return 1;
             }
         }
     }
-    return value;
+    return 0;
 }
+
+
+//Busca el bote que sostiene a la rana. Devuelve 0 si no hay ninguno.
+static int find_boat(const world_t* sim, int* type, int* rep)
+{
+    int i, k;
+    for(i = TORTU1; i < OBJ_MAX; i++)
+    {
+        for(k = 0; k < sim->objetos[i].screen_rep; k++)
+        {
+            if(!touches(sim, i, k))
+            {
+                continue;
+            }
+            #ifndef RASPI
+            if(turtle_state(sim, i, k) == TURTLE_UNDER)
+            {
+                continue;
+            }
+            #endif
+            *type = i;
+            *rep = k;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+
+#ifndef RASPI
+
+int move_frog(world_t* sim, int dx, int dy)
+{
+    object_t* frog = &sim->objetos[FROG];
+    float x = frog->x[0] + dx;
+    int y = frog->y + dy;
+
+    if(sim->dying_ticks > 0 || sim->banner_ticks > 0)
+    {
+        return 0;
+    }
+
+    sim->facing = dy < 0 ? LOOK_UP : dy > 0 ? LOOK_DOWN : dx < 0 ? LOOK_LEFT : LOOK_RIGHT;
+
+    if(x < FROG_MIN_X || x > FROG_MAX_X || y < ROW_LILY || y > ROW_START)
+    {
+        return 0;
+    }
+
+    frog->x[0] = x;
+    frog->y = y;
+    if(dy)
+    {
+        frog->speed = 0;        //se bajo del bote; si cae en otro, toma su velocidad
+    }
+    if(y < sim->best_row && y > ROW_LILY)
+    {
+        sim->best_row = y;
+        sim->points++;
+    }
+    sim->hop_dx = dx;
+    sim->hop_dy = dy;
+    sim->hop_ticks = HOP_TICKS;
+    return 1;
+}
+
+
+int turtle_state(const world_t* sim, int macro_type, int k)
+{
+    //Se hunde un grupo de la primera fila; desde el segundo nivel, tambien uno de la otra
+    if(k != 0 || !(macro_type == TORTU1 || (macro_type == TORTU2 && sim->nivel >= 1)))
+    {
+        return TURTLE_UP;
+    }
+
+    unsigned int phase = (sim->tick + (macro_type == TORTU2 ? TURTLE_CYCLE / 2 : 0)) % TURTLE_CYCLE;
+    if(phase >= TURTLE_DIVE_AT)
+    {
+        return TURTLE_UNDER;
+    }
+    return phase >= TURTLE_WARN_AT ? TURTLE_WARNING : TURTLE_UP;
+}
+
+
+int is_croc(const world_t* sim, int macro_type, int k)
+{
+    return macro_type == TRONCO2 && k == 0 && sim->nivel >= 1;
+}
+
+
+//La cabeza ocupa el casillero de adelante; el resto del cocodrilo se puede pisar
+static int on_croc_head(const world_t* sim, int macro_type, int k)
+{
+    if(!is_croc(sim, macro_type, k))
+    {
+        return 0;
+    }
+    const object_t* croc = &sim->objetos[macro_type];
+    float center = sim->objetos[FROG].x[0] + 0.5 - croc->x[k];
+    return croc->speed > 0 ? center > croc->cant_squares - 1 : center < 1;
+}
+
+
+//La mosca aparece cada tanto en un nenufar libre y da puntos extra
+static void update_fly(world_t* sim)
+{
+    if(--sim->fly_ticks > 0)
+    {
+        return;
+    }
+    sim->fly_ticks = FLY_TICKS;
+
+    if(sim->fly_lily >= 0)
+    {
+        sim->fly_lily = -1;
+        return;
+    }
+    int i = rand() % CANT_LILYS;
+    while(sim->lily[i])         //siempre queda alguno libre: si no, se pasa de nivel
+    {
+        i = (i + 1) % CANT_LILYS;
+    }
+    sim->fly_lily = i;
+}
+
+#endif
 
 
 float round_if(float n, float speed)

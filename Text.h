@@ -1,9 +1,3 @@
-/*
- * To change this license header, choose License Headers in Project Properties.
- * To change this template file, choose Tools | Templates
- * and open the template in the editor.
- */
-
 /* 
  * File:   Text.h
  * Author: sanmar
@@ -16,31 +10,32 @@
 
     #include "sim.h"
 
+    #define TOP_SCORES 6
+
 	typedef struct 
 	{
-    char nickname[50];
-    int points;
+        char nickname[NICK_LEN + 1];
+        int points;
 	} score_t;
 
 	/**********************************************************************************************
 	*	int writeNick(world_t* sim):	
-	*	Funcion encargada de escribir el nombre del usuario
+	*	Agrega el nombre y los puntos del usuario a HallOfFame.txt ("anon" si no puso nombre).
+	*	Devuelve 1 si no se pudo escribir.
 	**********************************************************************************************/
     int writeNick(world_t*);
     
 	/**********************************************************************************************
-	*	int writeNick(world_t* sim):	
-	*	Funcion encargada de leer el el archivo HallOfFame.txt y mostrar en pantalla de mayor a
-	*	menor los puntajes.
+	*	int loadScores(void):	
+	*	Lee HallOfFame.txt y deja en memoria los mejores puntajes, de mayor a menor. No modifica
+	*	el archivo. Devuelve cuantos hay.
 	**********************************************************************************************/
-    int readNick(world_t*);
+    int loadScores(void);
 
 	/**********************************************************************************************
-	*	int compareScores(const void* a, const void* b):	
-	*	Funcion hecha para el quicksort donde comparar puntajes y ordena de mayor a menor. Es 
-	*	llamada por readNick
+	*	void drawScores(world_t* sim):	
+	*	Dibuja los puntajes leidos por loadScores.
 	**********************************************************************************************/
-	int compareScores(const void* a, const void* b);
+    void drawScores(world_t*);
 
 #endif /* TEXT_H */
-

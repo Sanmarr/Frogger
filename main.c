@@ -1,9 +1,3 @@
-/*
- * To change this license header, choose License Headers in Project Properties.
- * To change this template file, choose Tools | Templates
- * and open the template in the editor.
- */
-
 /* 
  * File:   main.c
  * Author: Ignacio Sammartino
@@ -13,94 +7,112 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
-#include <stddef.h>
-#include <pthread.h>
-#include "dispRaspi.h"
+#include <string.h>
+#include <time.h>
+
 #include "sim.h"
-#include "joystck.h"
+#include "backEnd.h"
 
-
-#ifndef RASPI
+#ifdef RASPI
+    #include <pthread.h>
+    #include "dispRaspi.h"
+    #include "joystck.h"
+#else
     #include "sound.h"
     #include "make.h"
     #include "display_settings.h"
     #include "keyboard_settings.h"
 #endif
 
-    #include "backEnd.h"
+
+#ifdef RASPI
 
 int main(void)
 {
-    world_t sim;
+    static world_t sim;     //static: arranca con todo en cero
+    world_t* simPtr = &sim;
+    pthread_t t1, t2;
+
+    srand(time(NULL));
     sim.redraw = 3;
-    sim.frogChosen = 0;
-    world_t*  simPtr = &sim;
-    world_t** simPtrPtr = &simPtr;
-    sim.nivel = 0;
-    
-#ifndef RASPI
-    if( allegro_init(simPtr) )
-    {
-        printf("Fallé realizando las inicializaciones de Allegro.\n");
-        return 1;
-    }
-    
-    al_register_event_source(sim.event_queue, al_get_display_event_source(sim.display) );
-    al_register_event_source(sim.event_queue, al_get_timer_event_source(sim.timer) );
-    al_register_event_source(sim.event_queue, al_get_mouse_event_source() );
-    al_register_event_source(sim.event_queue, al_get_keyboard_event_source() );
-    
-    al_clear_to_color(al_map_rgb(0,255,255));
-    al_start_timer(sim.timer);
-#endif
-    
-    object_t frog;
-    frog.x = NULL;
-    frog.y = 14;
-    frog.speed = 0;
-    frog.screen_rep = 0;
-    frog.cant_squares = 1;
-#ifndef RASPI
-    frog.image = NULL;
-#endif
-    
-    sim.objetos[0] =  frog;
- 
     sim.running = ON;
     sim.menu_status = MAIN_MENU;
-    
     initialize_objects(&sim);
 
-    pthread_t t1,t2;
-    
-    #ifdef RASPI
-    pthread_create(&t2, NULL, &joystick, (void*)simPtrPtr);
-    pthread_create(&t1, NULL, &display, (void*)simPtrPtr);
-    pthread_join(t2,NULL);
-    pthread_join(t1,NULL); 
-    #endif
-
-    #ifndef RASPI
-    al_set_target_bitmap(NULL);     //suelta el contexto grafico para que lo tome el thread display
-    pthread_create(&t2, NULL, &display, (void*)simPtrPtr);
-    pthread_create(&t1, NULL, &keyboard, (void*)simPtrPtr);
-    pthread_join(t2,NULL); 
-    pthread_join(t1,NULL);
-    #endif
-    
-
-    free_memory(&sim, 1);
-    #ifndef RASPI
-    //Programs begins to shuts down
-    load_sound_effects(simPtr, APAGAR); 
-    destroy_allegro(simPtr);
-    printf("Destrui todo lo de allegro correctamente\n");
-    #endif
-    printf("puntos: %d\n", sim.points);
-    printf("fin del programa\n");
-    
+    pthread_create(&t2, NULL, &joystick, (void*)&simPtr);
+    pthread_create(&t1, NULL, &display, (void*)&simPtr);
+    pthread_join(t2, NULL);
+    pthread_join(t1, NULL);
     return 0;
-    
 }
 
+#else
+
+/**********************************************************************************************
+*	static void game_loop(world_t*):	
+*	Espera eventos (sin gastar CPU) y los atiende de a uno: cada tick del timer avanza la 
+*	simulacion un paso y cada tecla se procesa en keyboard.c. Se dibuja solo cuando no quedan
+*	eventos pendientes, asi la velocidad del juego no depende de lo que tarde el dibujo.
+**********************************************************************************************/
+static void game_loop(world_t* sim)
+{
+    ALLEGRO_EVENT event;
+
+    al_start_timer(sim->timer);
+    while(sim->running)
+    {
+        al_wait_for_event(sim->event_queue, &event);
+        switch(event.type)
+        {
+            case ALLEGRO_EVENT_TIMER:
+                update_game(sim);
+                sim->redraw = ON;
+                break;
+
+            case ALLEGRO_EVENT_KEY_DOWN:
+                handle_key(sim, event.keyboard.keycode);
+                break;
+
+            case ALLEGRO_EVENT_DISPLAY_CLOSE:
+                sim->running = OFF;
+                break;
+        }
+
+        if(sim->running && sim->redraw && al_is_event_queue_empty(sim->event_queue))
+        {
+            sim->redraw = OFF;
+            draw_screen(sim);
+            al_flip_display();
+        }
+    }
+}
+
+int main(void)
+{
+    static world_t sim;     //static: arranca con todo en cero
+
+    srand(time(NULL));
+    if(allegro_init(&sim) || load_images(&sim))
+    {
+        fprintf(stderr, "Fallé realizando las inicializaciones de Allegro.\n");
+        destroy_allegro(&sim);
+        return 1;
+    }
+    load_sound_effects(&sim, INICIAR);
+
+    al_register_event_source(sim.event_queue, al_get_display_event_source(sim.display));
+    al_register_event_source(sim.event_queue, al_get_timer_event_source(sim.timer));
+    al_register_event_source(sim.event_queue, al_get_keyboard_event_source());
+
+    sim.running = ON;
+    sim.menu_status = MAIN_MENU;
+    initialize_objects(&sim);
+
+    game_loop(&sim);
+
+    load_sound_effects(&sim, APAGAR);
+    destroy_allegro(&sim);
+    return 0;
+}
+
+#endif

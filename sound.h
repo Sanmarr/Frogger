@@ -14,6 +14,8 @@
 #ifndef SOUND_H
 #define SOUND_H
 
+    #include "sim.h"
+
     #define SOUND_MAX 5
 
     enum sound_list {DEATH_SOUND = 0, MOVEMENT_SOUND, MENU_SOUND, MENU_SELECT_SOUND, WIN_SOUND};

@@ -5,529 +5,233 @@
  * Created on March 25, 2023, 11:52 AM
  */
 
-#include <stdio.h>
-#include <pthread.h>
+#include <string.h>
 
 #include "keyboard_settings.h"
-#include "display_settings.h"
-#include "sim.h"
 #include "sound.h"
 #include "backEnd.h"
+#include "winCond.h"
+#include "Text.h"
 
-/**********************************************************************************************
-*	void check_display_status(world_t* sim, int keyPressed):
-*	Funcion encargada de evaluar en que instancia del programa se encuentra el usuario y que 
-*	el teclado funcione acorde a lo que se ve
-**********************************************************************************************/
-static void check_display_status(world_t* sim, int keyPressed);
+//Opciones de cada menu, de arriba hacia abajo
+enum MAIN_OPTIONS {OPT_PLAY = 0, OPT_LEADERBOARDS, OPT_EXIT, MAIN_OPTIONS_MAX};
+enum NICK_OPTIONS {OPT_NICKNAME = 0, OPT_NICK_RETURN, NICK_OPTIONS_MAX};
+enum PAUSE_OPTIONS {OPT_RESUME = 0, OPT_VOLUME, OPT_PAUSE_EXIT, PAUSE_OPTIONS_MAX};
+#define OPT_FROG_RETURN CANT_FROGS      //antes estan las ranas: 0 a 2 a la izquierda, 3 a 5 a la derecha
+#define FROG_ROWS 3
 
-/**********************************************************************************************
-*	static int check_position(world_t* sim, int keys):
-*	Funcion encargada de evaluar si es posible el moviemiento que se pretende realizar con las
-*	flechas direccionales, ya sea en el juego o en una de las pantallas de menu
-**********************************************************************************************/
-static int check_position(world_t* sim, int keys);
+//Rectangulos de seleccion, en cuadraditos: x_start, y_start, x_end, y_end
+static const selection_t MAIN_RECTS[] = {{4, 7, 8, 9}, {3, 11, 9, 12}, {5, 14, 7, 15}};
+static const selection_t NICK_RECTS[] = {{3, 9, 9, 10}, {3, 14, 7, 15}};
+static const selection_t PAUSE_RECTS[] = {{3, 7, 9, 8}, {4, 10, 8, 11}, {5, 14, 7, 15}};
+static const selection_t FROG_RECTS[] = {{3, 8, 6, 9}, {3, 10, 6, 11}, {3, 12, 6, 13},
+                                         {6.5, 8, 9.5, 9}, {6.5, 10, 9.5, 11}, {6.5, 12, 9.5, 13},
+                                         {3, 14, 7, 15}};
+static const selection_t RETURN_RECT = {3, 14, 7, 15};
 
-/**********************************************************************************************
-*	static void position_frog(world_t* sim, int key):
-*	Funcion encargada de evaluar si es posible el moviemiento que se pretende realizar con las
-*	flechas direccionales, ya sea en el juego o en una de las pantallas de menu
-**********************************************************************************************/
-static void position_frog(world_t* sim, int key);
+static void game_key(world_t* sim, int key);
+static void navigate(world_t* sim, int key);
+static void select_option(world_t* sim);
+static void write_nickname(world_t* sim, int key);
+static void open_menu(world_t* sim, int menu);
 
-void* keyboard(void* simPtrPtr)
+
+void handle_key(world_t* sim, int key)
 {
-    world_t** simPtr = (world_t**)simPtrPtr;
-    world_t *sim = *simPtr;
-    int key;
-    
-    //Mientras el programa se encuentre encendido
-    while( sim->running )   
+    if(key == ALLEGRO_KEY_ESCAPE)
     {
-        //Espera el evento y analiza que tipo de evento es
-        al_wait_for_event(sim->event_queue, &(sim->event));   
-        switch(sim->event.type)  
+        sim->running = OFF;
+    }
+    else if(sim->menu_status == GAME)
+    {
+        game_key(sim, key);
+    }
+    else if(sim->menu_status == PAUSE_MENU && key == ALLEGRO_KEY_P)
+    {
+        sim->menu_status = GAME;
+    }
+    else if(key == ALLEGRO_KEY_ENTER || key == ALLEGRO_KEY_PAD_ENTER || key == ALLEGRO_KEY_SPACE)
+    {
+        play_sound(sim, MENU_SELECT_SOUND);
+        select_option(sim);
+    }
+    else
+    {
+        play_sound(sim, MENU_SOUND);
+        navigate(sim, key);
+        if(sim->menu_status == NICKNAME_MENU)
         {
-            //Si es un evento del timer (determinado por FPS en display.h)  
-            //Se actualiza el display
-            case ALLEGRO_EVENT_TIMER:    
-                sim->redraw = ON;
-                break;
-                
-            //Si se presiona una tecla se evalua cual   
-            case ALLEGRO_EVENT_KEY_DOWN:    
-                
-                sim->key_pressed = (sim->event.keyboard.keycode);
-                key = (sim->event.keyboard.keycode);
-
-                if(key == ALLEGRO_KEY_ESCAPE)
-                {
-                    sim->running = OFF; //program finishes
-                    break;
-                }
-                if(key!= ALLEGRO_KEY_ESCAPE)
-                {
-                    check_display_status(sim,key);
-                    break;
-                }    
-            case ALLEGRO_EVENT_DISPLAY_CLOSE:
-                sim->running = OFF;
-                sim-> key_pressed = ALLEGRO_KEY_ESCAPE;   
-                break;
+            write_nickname(sim, key);
         }
     }
-    printf("Fin de keyboard thread \n");
-    pthread_exit(0);
 }
 
-static void check_display_status(world_t* sim, int key)
+selection_t get_selection(const world_t* sim)
 {
-    static int nickname_len = 0;
     switch(sim->menu_status)
     {
-        case(GAME):
-            play_sound(sim, MOVEMENT_SOUND);      
-            
-            //Se evalua si es pausa
-            if(key == ALLEGRO_KEY_P)
+        case MAIN_MENU:         return MAIN_RECTS[sim->menu_option];
+        case NICKNAME_MENU:     return NICK_RECTS[sim->menu_option];
+        case CHOOSE_FROG_MENU:  return FROG_RECTS[sim->menu_option];
+        case PAUSE_MENU:        return PAUSE_RECTS[sim->menu_option];
+        default:                return RETURN_RECT;
+    }
+}
+
+static void game_key(world_t* sim, int key)
+{
+    int moved = 0;
+    switch(key)
+    {
+        case ALLEGRO_KEY_P:     open_menu(sim, PAUSE_MENU);     break;
+        case ALLEGRO_KEY_UP:    moved = move_frog(sim, 0, -1);  break;
+        case ALLEGRO_KEY_DOWN:  moved = move_frog(sim, 0, 1);   break;
+        case ALLEGRO_KEY_LEFT:  moved = move_frog(sim, -1, 0);  break;
+        case ALLEGRO_KEY_RIGHT: moved = move_frog(sim, 1, 0);   break;
+    }
+    if(moved)
+    {
+        play_sound(sim, MOVEMENT_SOUND);
+    }
+}
+
+//Mueve la seleccion con las flechas
+static void navigate(world_t* sim, int key)
+{
+    int step = (key == ALLEGRO_KEY_DOWN) - (key == ALLEGRO_KEY_UP);
+    int option = sim->menu_option;
+
+    switch(sim->menu_status)
+    {
+        case MAIN_MENU:
+            option = (option + step + MAIN_OPTIONS_MAX) % MAIN_OPTIONS_MAX;
+            break;
+
+        case NICKNAME_MENU:
+            option = (option + step + NICK_OPTIONS_MAX) % NICK_OPTIONS_MAX;
+            break;
+
+        case PAUSE_MENU:
+            option = (option + step + PAUSE_OPTIONS_MAX) % PAUSE_OPTIONS_MAX;
+            break;
+
+        case CHOOSE_FROG_MENU:
+            if(option == OPT_FROG_RETURN)
             {
-                check_position(sim, ALLEGRO_KEY_P);
+                if(step < 0)
+                {
+                    option = FROG_ROWS - 1;
+                }
             }
-            //Se evalua si una tecla direccional
+            else if(key == ALLEGRO_KEY_LEFT && option >= FROG_ROWS)
+            {
+                option -= FROG_ROWS;
+            }
+            else if(key == ALLEGRO_KEY_RIGHT && option < FROG_ROWS)
+            {
+                option += FROG_ROWS;
+            }
+            else if(step > 0)
+            {
+                option = (option % FROG_ROWS == FROG_ROWS - 1) ? OPT_FROG_RETURN : option + 1;
+            }
+            else if(step < 0 && option % FROG_ROWS != 0)
+            {
+                option--;
+            }
+            break;
+    }
+    sim->menu_option = option;
+}
+
+//Ejecuta la opcion seleccionada
+static void select_option(world_t* sim)
+{
+    switch(sim->menu_status)
+    {
+        case MAIN_MENU:
+            if(sim->menu_option == OPT_PLAY)
+            {
+                open_menu(sim, NICKNAME_MENU);
+            }
+            else if(sim->menu_option == OPT_LEADERBOARDS)
+            {
+                loadScores();
+                open_menu(sim, HALL_OF_FAME_MENU);
+            }
             else
             {
-                position_frog(sim, key); 
+                sim->running = OFF;
             }
             break;
-            
-        case(PAUSE_MENU):
-            
-            if(key == ALLEGRO_KEY_P)
+
+        case NICKNAME_MENU:
+            open_menu(sim, sim->menu_option == OPT_NICKNAME ? CHOOSE_FROG_MENU : MAIN_MENU);
+            break;
+
+        case HALL_OF_FAME_MENU:
+            open_menu(sim, MAIN_MENU);
+            break;
+
+        case CHOOSE_FROG_MENU:
+            if(sim->menu_option == OPT_FROG_RETURN)
+            {
+                open_menu(sim, NICKNAME_MENU);
+            }
+            else
+            {
+                sim->frogChosen = sim->menu_option;
+                sim->menu_status = GAME;
+            }
+            break;
+
+        case PAUSE_MENU:
+            if(sim->menu_option == OPT_RESUME)
             {
                 sim->menu_status = GAME;
             }
-            else if(key == ALLEGRO_KEY_UP)   
+            else if(sim->menu_option == OPT_VOLUME)
             {
-                check_position(sim,ALLEGRO_KEY_UP); 
+                pause_Music(sim);
             }
-            else if(key == ALLEGRO_KEY_DOWN)
+            else
             {
-                check_position(sim,ALLEGRO_KEY_DOWN);   
-            }
-            else if(key == ALLEGRO_KEY_LEFT)
-            {
-                check_position(sim,ALLEGRO_KEY_LEFT);   
-            }
-            else if(key == ALLEGRO_KEY_RIGHT)
-            {
-                check_position(sim,ALLEGRO_KEY_RIGHT);  
-            }
-            else if((key == ALLEGRO_KEY_SPACE) || (key == ALLEGRO_KEY_ENTER) )
-            {
-                sim-> select_option.pressed = 1;  
+                gameOver(sim);      //guarda el puntaje y muestra el ranking
             }
             break;
-            
-        case(NICKNAME_MENU):
-            play_sound(sim, MENU_SOUND);
-             
-            if(key == ALLEGRO_KEY_UP || key == ALLEGRO_KEY_DOWN)
-                    check_position(sim,key); 
-            
-            if (key == ALLEGRO_KEY_DELETE || key == ALLEGRO_KEY_BACKSPACE ) {
-                if (nickname_len > 0) 
-                {
-                    nickname_len--;
-                    sim->nickName[nickname_len] = ' ';
-                    
-                }
-            }
-            else if (key >= ALLEGRO_KEY_A && key <= ALLEGRO_KEY_Z) {
-                if (nickname_len < 4) 
-                {
-                    sim->nickName[nickname_len] = key - ALLEGRO_KEY_A + 'a';
-                    nickname_len++;
-                }
-            }
-            
-            else if (key >= ALLEGRO_KEY_0 && key <= ALLEGRO_KEY_9) {
-                if (nickname_len < 4) 
-                {
-                    sim->nickName[nickname_len] = key - ALLEGRO_KEY_0 + '0';
-                    nickname_len++;
-                }
-            }
-            else if((key == ALLEGRO_KEY_SPACE) || (key == ALLEGRO_KEY_ENTER)) 
-            {
-                sim-> select_option.pressed = 1;
-                nickname_len = 0;
-            }
-            break;
-        
-        default:
-            
-            play_sound(sim, MENU_SOUND);      
-
-            if(key == ALLEGRO_KEY_UP)  
-            {
-                check_position(sim,ALLEGRO_KEY_UP); 
-            }
-            else if(key == ALLEGRO_KEY_DOWN)
-            {
-                check_position(sim,ALLEGRO_KEY_DOWN);   
-            }
-            else if(key == ALLEGRO_KEY_LEFT)
-            {
-                check_position(sim,ALLEGRO_KEY_LEFT);   
-            }
-            else if(key == ALLEGRO_KEY_RIGHT)
-            {
-                check_position(sim,ALLEGRO_KEY_RIGHT);  
-            }
-            else if((key == ALLEGRO_KEY_SPACE) || (key == ALLEGRO_KEY_ENTER))
-            {
-                sim->select_option.pressed = ON;  
-            }
-            break;
-          
     }
 }
 
-static int check_position(world_t* sim, int keys) 
+static void write_nickname(world_t* sim, int key)
 {
-    //dato si es posible el movimiento 
-    short int state = OFF;    
-    if(sim->menu_status == GAME)    
+    size_t len = strlen(sim->nickName);
+    char letter = '\0';
+
+    if(key == ALLEGRO_KEY_DELETE || key == ALLEGRO_KEY_BACKSPACE)
     {
-        // Analizo que tecla se presiono
-        switch (keys)   
+        if(len > 0)
         {
-            case(ALLEGRO_KEY_P):
-            {
-                sim->menu_status = PAUSE_MENU;
-                sim->select_option = SELECT_RETURN_TO_GAME;
-                break;
-            }
-            
-            case(ALLEGRO_KEY_UP):
-            {
-                //Evalua si se encuentra en el borde superior
-                if( (sim->objetos[FROG].y) > 3)    
-                {
-                    state = 1;
-                }
-                break;
-            }
-
-            case(ALLEGRO_KEY_DOWN):
-            {
-                //Evalua si se encuentra en el borde inferior
-                if( (sim->objetos[FROG].y) < 14)   
-                {
-                    state = 1;
-                }
-                break;
-            }
-
-            case(ALLEGRO_KEY_LEFT):
-            {
-                //Evalua si se encuentra en el borde izquierdo
-                if( (sim->objetos[FROG].x[0]) > 0)   
-                {
-                    state = 1;
-                }
-                break;
-            }
-
-            case( ALLEGRO_KEY_RIGHT):
-            {
-                //Evalua si se encuentra en el borde derecho
-                if( (sim->objetos[FROG].x[0]) < 15)    
-                {
-                    state = 1;
-                }
-                break;
-            }
-        } 
-    }
-    
-    else if(sim->menu_status == MAIN_MENU)       
-    {
-        //Analiza que tecla se presiona
-        switch (keys)   
-        {
-            case(ALLEGRO_KEY_UP):
-            {
-                if( sim->select_option.y_start == SELECT_PLAY.y_start )  
-                {
-                    sim->select_option = SELECT_EXIT;
-                }
-                else if(sim->select_option.y_start == SELECT_LEADERBOARDS.y_start  )  
-                {
-                    sim->select_option = SELECT_PLAY;
-                }
-                else if(sim->select_option.y_start  == SELECT_EXIT.y_start )  
-                {
-                    sim->select_option = SELECT_LEADERBOARDS;
-                }
-                break;
-            }
-
-            case(ALLEGRO_KEY_DOWN):
-            {
-                if( sim->select_option.y_start == SELECT_PLAY.y_start )  
-                {
-                    sim->select_option = SELECT_SETTINGS;
-                }
-                else if(sim->select_option.y_start == SELECT_SETTINGS.y_start )  
-                {
-                    sim->select_option = SELECT_EXIT; 
-                }
-                else if(sim->select_option.y_start == SELECT_EXIT.y_start) 
-                {
-                    sim->select_option = SELECT_PLAY;
-                }
-                break;
-            }
-
-            case(ALLEGRO_KEY_LEFT):
-            
-                //printf("solo flechas arriba y abajo\n");
-                break;
-            
-
-            case(ALLEGRO_KEY_RIGHT):
-            
-                //printf("solo flechas arriba y abajo\n");
-                break;
-            
-        }   
-    }
-    
-    else if (sim->menu_status == NICKNAME_MENU)  
-    {
-        switch (keys) 
-        {
-            case(ALLEGRO_KEY_UP):
-            {
-                if( sim->select_option.y_start == SELECT_NICKNAME.y_start)  
-                {
-                    sim->select_option = SELECT_RETURN;
-                }
-                else if(sim->select_option.y_start == SELECT_RETURN.y_start )  
-                {
-                    sim->select_option = SELECT_NICKNAME;
-                }
-                break;
-            }
-
-            case(ALLEGRO_KEY_DOWN):
-            {
-                if( sim->select_option.y_start == SELECT_NICKNAME.y_start )  
-                {
-                    sim->select_option = SELECT_RETURN;
-                }
-                else if(sim->select_option.y_start == SELECT_RETURN.y_start) 
-                {
-                    sim->select_option = SELECT_NICKNAME;
-                }
-                break;
-            }
-
-            case(ALLEGRO_KEY_LEFT):
-            {
-                //printf("solo flechas arriba y abajo\n");
-                break;
-            }
-
-            case(ALLEGRO_KEY_RIGHT):
-            {
-                //printf("solo flechas arriba y abajo\n");
-                break;
-            }
+            sim->nickName[len - 1] = '\0';
         }
+        return;
     }
-    
-    else if(sim->menu_status == HALL_OF_FAME_MENU)   
+    if(key >= ALLEGRO_KEY_A && key <= ALLEGRO_KEY_Z)
     {
-    //  no operation 
+        letter = key - ALLEGRO_KEY_A + 'a';
     }
-    
-    else if(sim->menu_status == CHOOSE_FROG_MENU)
+    else if(key >= ALLEGRO_KEY_0 && key <= ALLEGRO_KEY_9)
     {
-        switch (keys) 
-        {
-            case(ALLEGRO_KEY_UP):
-            {
-                if( (sim->select_option.y_start) > 8*CUADRADITO_SIZE)
-                { 
-                    if(sim->select_option.y_start == 14*CUADRADITO_SIZE)
-                        sim->select_option.x_end -= CUADRADITO_SIZE;
-                        
-                    sim->select_option.y_start -= (2*CUADRADITO_SIZE);
-                    sim->select_option.y_end -= (2*CUADRADITO_SIZE);   
-                }
-                
-                break;
-            }
-
-            case(ALLEGRO_KEY_DOWN):
-            {
-                if(sim->select_option.y_start < 14*CUADRADITO_SIZE)
-                {
-                    if( (sim->select_option.y_start == 12*CUADRADITO_SIZE) && (sim->select_option.x_start == (7*CUADRADITO_SIZE - CUADRADITO_SIZE/2)) )
-                    { /* no operation (por alguno motivo no funciona con !=) */ }  
-                    else
-                    {
-                        sim->select_option.y_start += (2*CUADRADITO_SIZE);
-                        sim->select_option.y_end += (2*CUADRADITO_SIZE);
-                    }
-                    
-                    if(sim->select_option.y_start == 14*CUADRADITO_SIZE)    
-                        sim->select_option.x_end += CUADRADITO_SIZE;
-                }
-                
-                break;
-            }
-
-            case(ALLEGRO_KEY_LEFT):
-            {
-                if( sim->select_option.x_start > 3*CUADRADITO_SIZE && (sim->select_option.y_start != 14*CUADRADITO_SIZE) )
-                { 
-                    sim->select_option.x_start -= (4*CUADRADITO_SIZE - CUADRADITO_SIZE/2);
-                    sim->select_option.x_end -= (4*CUADRADITO_SIZE - CUADRADITO_SIZE/2);   
-                }
-                
-                break;
-            }
-
-            case(ALLEGRO_KEY_RIGHT):
-            {
-                if( sim->select_option.x_start < (7*CUADRADITO_SIZE - CUADRADITO_SIZE/2) && (sim->select_option.y_start != 14*CUADRADITO_SIZE) )
-                { 
-                    sim->select_option.x_start += (4*CUADRADITO_SIZE - CUADRADITO_SIZE/2);
-                    sim->select_option.x_end += (4*CUADRADITO_SIZE  -CUADRADITO_SIZE/2);   
-                }
-                
-                break;
-            }
-        }   
+        letter = key - ALLEGRO_KEY_0 + '0';
     }
-    
-    else if(sim->menu_status == PAUSE_MENU)    
+    if(letter && len < NICK_LEN)
     {
-        //Analiza que tecla se presiona
-        switch (keys)   
-        {
-            case(ALLEGRO_KEY_P):
-            {
-                sim->menu_status = GAME;
-            }
-            case(ALLEGRO_KEY_UP):
-            {
-                if( sim->select_option.y_start == SELECT_RETURN_TO_GAME.y_start )  
-                {
-                    sim->select_option = SELECT_EXIT;
-                }
-                else if(sim->select_option.y_start == SELECT_VOLUME.y_start )  
-                {
-                    sim->select_option = SELECT_RETURN_TO_GAME;
-                }
-                else if(sim->select_option.y_start == SELECT_EXIT.y_start)  
-                {
-                    sim->select_option = SELECT_VOLUME;
-                }
-                break;
-            }
-
-            case(ALLEGRO_KEY_DOWN):
-            {
-                if( sim->select_option.y_start== SELECT_RETURN_TO_GAME.y_start )  
-                {
-                    sim->select_option = SELECT_VOLUME;
-                }
-                else if(sim->select_option.y_start == SELECT_VOLUME.y_start )  
-                {
-                    sim->select_option = SELECT_EXIT;
-                }
-                else if(sim->select_option.y_start == SELECT_EXIT.y_start)  
-                {
-                    sim->select_option = SELECT_RETURN_TO_GAME;
-                }
-                break;
-            }
-
-            case(ALLEGRO_KEY_LEFT):
-            {
-                //printf("solo flechas arriba y abajo\n");
-                break;
-            }
-
-            case(ALLEGRO_KEY_RIGHT):
-            {
-                //printf("solo flechas arriba y abajo\n");
-                break;
-            }
-        }   
+        sim->nickName[len] = letter;
+        sim->nickName[len + 1] = '\0';
     }
-    
-    else
-        printf("Error de: (sim->menu_status) en keyboard.c: check_position(world_t* sim, int keys) \n");
-    
-    return state;
 }
 
-
-static void position_frog(world_t* sim, int key) 
-{  
-    if( (key == ALLEGRO_KEY_UP) )   
-    {
-         //evalua si se puede mover la rana. Si puede, entra al if, de lo contrario esta chocando con una pared
-        if( check_position(sim, ALLEGRO_KEY_UP) )   
-        {
-            sim->key_pressed = ALLEGRO_KEY_UP;
-            (sim->objetos[FROG].y) = (sim->objetos[FROG].y) - 1;
-            sim->rotation_flag = 0;
-            sim->objetos[FROG].speed = 0;
-        }
-    }
-    
-    
-    else if( (key == ALLEGRO_KEY_DOWN) ) 
-    {
-        //Evalua si se puede mover la rana. Si puede, entra al if, de lo contrario esta chocando con una pared
-        if( check_position(sim, ALLEGRO_KEY_DOWN) )  
-        {
-            sim->key_pressed = ALLEGRO_KEY_DOWN;     
-            (sim->objetos[FROG].y) = (sim->objetos[FROG].y) + 1;    
-            sim->rotation_flag = ALLEGRO_FLIP_VERTICAL;
-            sim->objetos[FROG].speed = 0;
-        }
-    }
-    
-    
-    else if( (key == ALLEGRO_KEY_LEFT) )
-    {   
-        //Evalua si se puede mover la rana. Si puede, entra al if, de lo contrario esta chocando con una pared
-        if( check_position(sim, ALLEGRO_KEY_LEFT) )
-        {
-            sim->key_pressed = ALLEGRO_KEY_LEFT; 
-            if(!(sim->objetos[FROG].y <= sim->objetos[TORTU1].y && sim->objetos[FROG].y >= sim->objetos[TRONCO2].y))
-                (sim->objetos[FROG].x[0]) = (sim->objetos[FROG].x[0]) - 1 ;    
-            sim->rotation_flag = ALLEGRO_FLIP_HORIZONTAL;
-        }
-    }
-    
-    else if( (key == ALLEGRO_KEY_RIGHT) )
-    {
-        //Evalua si se puede mover la rana. Si puede, entra al if, de lo contrario esta chocando con una pared
-        if( check_position(sim, ALLEGRO_KEY_RIGHT) ) 
-        {
-            sim->key_pressed = ALLEGRO_KEY_RIGHT;    
-            if(!(sim->objetos[FROG].y <= sim->objetos[TORTU1].y && sim->objetos[FROG].y >= sim->objetos[TRONCO2].y))
-                (sim->objetos[FROG].x[0]) = (sim->objetos[FROG].x[0]) + 1;    
-            sim->rotation_flag = 0;
-        }
-    }
-         
+static void open_menu(world_t* sim, int menu)
+{
+    sim->menu_status = menu;
+    sim->menu_option = 0;
 }

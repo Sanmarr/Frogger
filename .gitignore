@@ -4,6 +4,7 @@
 *.out
 *.exe
 /Frogger
+/build/
 
 # Generado por el juego (ranking)
 /HallOfFame.txt

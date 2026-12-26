@@ -16,15 +16,24 @@
 
     #include "sim.h"
 
-    #define MIN_SEP_CAR 2       //separacion minima que deben tener los coches entre si
-    #define MIN_SEP_TRUCK 3     //separacion minima que deben tener los camiones entre si
-    #define MIN_SEP_BOAT 5      //separacion minima que deben tener los botes entre si
+    #define MIN_SEP_CAR 2       //espacio libre minimo entre coches
+    #define MIN_SEP_TRUCK 2     //espacio libre minimo entre camiones
+    #define MIN_SEP_BOAT 1      //espacio libre minimo entre botes
 
-	/********************************************************************************************
- 	* Liberación de memoria dinámica solicitada, para las coordeanadas en x
-	* flag: indica si se desea liberar la memoria de la rana o no (se termina el juego o no)
-	********************************************************************************************/
-    void free_memory(world_t *sim, int flag);
+    #define ROW_LILY 3          //fila de los nenufares
+    #define ROW_START 14        //fila de salida
+
+    #define TICKS_PER_SEC 60    //pasos de simulacion por segundo (PC)
+    #define TIME_LIMIT (40 * TICKS_PER_SEC)     //tiempo para llevar cada rana a un nenufar
+    #define DEATH_TICKS 50      //duracion de la animacion de muerte
+    #define HOP_TICKS 8         //duracion del salto
+    #define BANNER_TICKS 90     //duracion del cartel de nuevo nivel
+
+    #define POINTS_LILY 20
+    #define POINTS_FLY 50
+    #define POINTS_LEVEL 100
+
+    enum TURTLE_STATE {TURTLE_UP = 0, TURTLE_WARNING, TURTLE_UNDER};
 
 	/***********************************************************************************************************************************
 	*  initialize_objects: otorga valores iniciales a los objetos(coordenadas, velocidades, cantidad de apariciones en pantalla, etc.).
@@ -34,9 +43,6 @@
 	*  los lilypads, puntos, vidas. 
 	*  ## ALLEGRO ## en allegro se suma la inicialización con imagenes aleatorias  para cada objeto en cada nivel, ¡incluyendo el inicial!
 	*  
-	*  NOTA: para decidir aleatoriamente la cantidad de repeticiones de un objeto en pantalla, se solicita memoria dinámica, esta debe
-	*  ser liberada al terminar el programa. Ver free_memory();
-	*
 	*  Parametros:
 	*  world_t* sim: puntero a un tipo world_t donde se halla toda la información necesaria.
 	*
@@ -57,18 +63,6 @@
 	*  Return value: void.
 	*********************************************************************************************************************/
     void move_objects(world_t* sim);
-
-	/*******************************************************************************************************************
-	*  Evaluación de separación: elimina superposición de vehiculos visuales. Si ve que en la asignación aleatoria de posiciones
-	*  dos vehículos/botes se quedan sueprpuestos, realiza una asignación arbitraria con separación homogenea entre vehículos
-	*  Parametros:
-	*  world_t* sim: puntero a un tipo world_t donde se halla toda la información necesaria.
-	*  macro_type: número que contiene el indice del objeto en el arreglo de objetos posicionado en sim. 
-	*  Este número posee una macro asociada
-	*
-	*  Return value: void.
-	*********************************************************************************************************************/
-    void evaluate_sep(world_t* sim, int macro_type);
 
 	/*******************************************************************************************************************
 	*  Collide: Evalúa si hay colisión entre el jugador y algun objeto. Cuenta cantidad de choques que hay ( 1 o 0)
@@ -101,7 +95,23 @@
     float round_if(float n, float speed);
 
 	
-    void resetPositions(world_t* sim);
+#ifndef RASPI
+	/*******************************************************************************************************************
+	*  move_frog: mueve la rana un casillero, si es posible. Suma un punto por cada fila nueva alcanzada.
+	*  Return value: 1 si se movió, 0 si no.
+	*********************************************************************************************************************/
+    int move_frog(world_t* sim, int dx, int dy);
+
+	/*******************************************************************************************************************
+	*  turtle_state: indica si el grupo k de tortugas está a flote, por hundirse o hundido (enum TURTLE_STATE).
+	*********************************************************************************************************************/
+    int turtle_state(const world_t* sim, int macro_type, int k);
+
+	/*******************************************************************************************************************
+	*  is_croc: indica si el tronco k es en realidad un cocodrilo (a partir del segundo nivel).
+	*********************************************************************************************************************/
+    int is_croc(const world_t* sim, int macro_type, int k);
+#endif
 
 
 

@@ -1,121 +1,95 @@
 /*
- * To change this license header, choose License Headers in Project Properties.
- * To change this template file, choose Tools | Templates
- * and open the template in the editor.
+ * File:   Text.c
+ * Ranking de puntajes (HallOfFame.txt).
  */
-#include "stdlib.h"
-#include "stdio.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "Text.h"
 #include "display_settings.h"
 
+#define SCORES_FILE "HallOfFame.txt"
+#define DEFAULT_NICK "anon"
 
-/**********************************************************************************************
-*	static void sortHallOfFame(void):	
-*	Funcion encargada de leer el el archivo HallOfFame.txt y ordenarlo de menor a mayor.
-*	Tiene un limite de 300 entradas
-**********************************************************************************************/
-static void sortHallOfFame(void);
-
+static score_t top[TOP_SCORES];
+static int cant_top = 0;
 
 int writeNick(world_t* sim)
 {
-    FILE *file = fopen("HallOfFame.txt", "a");
-    
+    FILE *file = fopen(SCORES_FILE, "a");
     if (file == NULL) 
     {
+        fprintf(stderr, "No pude guardar el puntaje en %s\n", SCORES_FILE);
         return 1;
     }
-    
-    sim->nickName[4] = '\0';
-    fprintf(file, "%s - %d\n", sim->nickName, sim->points);
+    fprintf(file, "%s - %d\n", sim->nickName[0] ? sim->nickName : DEFAULT_NICK, sim->points);
     fclose(file);
     return 0;
 }
 
-int compareScores(const void* a, const void* b) 
+//Interpreta una linea "nombre - puntos". El nombre puede faltar. Devuelve 0 si no es valida.
+static int parse_line(const char* line, score_t* score)
 {
-    const score_t* scoreA = (const score_t*)a;
-    const score_t* scoreB = (const score_t*)b;
-    return scoreB->points - scoreA->points;
+    const char* dash = strrchr(line, '-');
+    char name[NICK_LEN + 1] = "";
+
+    if (dash == NULL || sscanf(dash + 1, "%d", &score->points) != 1)
+    {
+        return 0;
+    }
+    if (line + strspn(line, " ") < dash)
+    {
+        sscanf(line, "%4s", name);      //4 = NICK_LEN
+    }
+    strcpy(score->nickname, name[0] ? name : DEFAULT_NICK);
+    return 1;
 }
 
-static void sortHallOfFame(void)
+int loadScores(void)
 {
-    FILE* file = fopen("HallOfFame.txt", "r");
-    if (file == NULL)
- 	{
-        printf("Error opening file.\n");
-        return;
+    char line[100];
+    score_t score;
+    FILE *file = fopen(SCORES_FILE, "r");
+
+    cant_top = 0;
+    if (file == NULL)       //todavia no jugo nadie
+    {
+        return 0;
     }
 
-	//no creo que se juege mas de 300 veces
-    int maxScores = 300; 
-    score_t* scores = (score_t*)malloc(maxScores * sizeof(score_t));
-    int numScores = 0;
-
-    char nickname[5];
-    int points;
-    while (fscanf(file, "%s - %d", nickname, &points) == 2) {
-        if (numScores == maxScores) {
-            maxScores *= 2; 
-            scores = (score_t*)realloc(scores, maxScores * sizeof(score_t));
+    while (fgets(line, sizeof(line), file) != NULL) 
+    {
+        if (!parse_line(line, &score))
+        {
+            continue;
         }
-        strcpy(scores[numScores].nickname, nickname);
-        scores[numScores].points = points;
-        numScores++;
+        //Se inserta en su lugar, corriendo a los de menos puntos
+        int i = cant_top < TOP_SCORES ? cant_top++ : TOP_SCORES;
+        while (i > 0 && top[i - 1].points < score.points)
+        {
+            if (i < TOP_SCORES)
+            {
+                top[i] = top[i - 1];
+            }
+            i--;
+        }
+        if (i < TOP_SCORES)
+        {
+            top[i] = score;
+        }
     }
-
     fclose(file);
-
-	//Ordena de mayor a menor la lista
-    qsort(scores, numScores, sizeof(score_t), compareScores);
-
-    file = fopen("HallOfFame.txt", "w");
-    if (file == NULL) {
-        printf("Error opening file for writing.\n");
-        free(scores);
-        return;
-    }
-
-    for (int i = 0; i < numScores; i++) {
-        fprintf(file, "%s - %d\n", scores[i].nickname, scores[i].points);
-    }
-
-    fclose(file);
-    free(scores);
+    return cant_top;
 }
 
-int readNick(world_t* sim)
+void drawScores(world_t* sim)
 {
-	sortHallOfFame();
-    FILE *file = fopen("HallOfFame.txt", "r");
-    if (file == NULL) 
+    float x = 3.25*CUADRADITO_SIZE;
+    int i;
+    for (i = 0; i < cant_top; i++)
     {
-        return 1;
+        al_draw_textf(sim->font2, al_map_rgb(255, 255, 255), x, (7.25 + i)*CUADRADITO_SIZE, ALLEGRO_ALIGN_LEFT,
+                      "%s - %d", top[i].nickname, top[i].points);
     }
-
-    char fullText[100];
-    score_t scores[6]; 
-
-    int i = 0;
-    while (fgets(fullText, sizeof(fullText), file) != NULL && i < 6) 
-    {
-        sscanf(fullText, "%[^-] - %d", scores[i].nickname, &scores[i].points);
-        i++;
-    }
-
-    int xCoord =  3*CUADRADITO_SIZE + CUADRADITO_SIZE/4;
-    int yCoord =  7*CUADRADITO_SIZE + CUADRADITO_SIZE/4;
-
-    for (int j = 0; j < i; j++) {
-        sprintf(fullText, "%s - %d", scores[j].nickname, scores[j].points);
-        al_draw_text(sim->font2, al_map_rgb(255, 255, 255), xCoord, yCoord, ALLEGRO_ALIGN_LEFT, fullText);
-        yCoord += CUADRADITO_SIZE;
-    }
-    
-    fclose(file);
-    return 0;
 }
-
-

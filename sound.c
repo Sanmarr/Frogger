@@ -1,18 +1,20 @@
 /*
- * To change this license header, choose License Headers in Project Properties.
- * To change this template file, choose Tools | Templates
- * and open the template in the editor.
+ * File:   sound.c
+ * Musica y efectos. Si no hay audio disponible, estas funciones no hacen nada.
  */
 #include <stdio.h>
 
 #include "sim.h"
 #include "sound.h"
-#include "backEnd.h"
 
 
 void load_sound_effects(world_t* sim, int sound_flag)    // [flag == 0] -> initialize sound effects and initialize music
 {                                                        // [flag == 1] -> delete_ sound effects and delete music  
     int j;
+    if(!al_is_audio_installed())
+    {
+        return;
+    }
     switch(sound_flag)
     {
         case 0: //caso de inicializar effectos de sonido + musica
@@ -40,7 +42,6 @@ void load_sound_effects(world_t* sim, int sound_flag)    // [flag == 0] -> initi
                 al_set_audio_stream_playmode(sim->music, ALLEGRO_PLAYMODE_LOOP);
                 al_attach_audio_stream_to_mixer(sim->music, al_get_default_mixer());
             }
-            printf("Se inicilizaron todos los sonidos correctamente\n");
             break;
         
         case 1: //caso de destruir efectos de sonido + musica
@@ -49,10 +50,11 @@ void load_sound_effects(world_t* sim, int sound_flag)    // [flag == 0] -> initi
             {
                 al_destroy_sample(sim->sound_effects[i]);
             }
-            al_set_audio_stream_playing(sim->music, 0);
-            al_drain_audio_stream(sim->music);
-            al_destroy_audio_stream(sim->music);
-            printf("Se destruyo toda la musica correctamente\n");
+            if(sim->music)
+            {
+                al_set_audio_stream_playing(sim->music, 0);
+                al_destroy_audio_stream(sim->music);
+            }
             break;
     }
     
@@ -60,6 +62,10 @@ void load_sound_effects(world_t* sim, int sound_flag)    // [flag == 0] -> initi
 
 void play_sound(world_t* sim, int sound_key)
 {
+    if(!sim->sound_effects[sound_key])
+    {
+        return;
+    }
     al_play_sample( sim->sound_effects[sound_key],   // the sample to play
                    1.0,                         // gain ('volume')
                    0.0,                         // pan ('balance')
@@ -71,6 +77,10 @@ void play_sound(world_t* sim, int sound_key)
 
 void pause_Music(world_t* sim)
 { 
+    if(!sim->music)
+    {
+        return;
+    }
     int isPlaying = al_get_audio_stream_playing(sim->music);
     if (isPlaying) 
         al_set_audio_stream_playing(sim->music, 0);

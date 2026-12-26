@@ -11,26 +11,15 @@
     #include "sim.h" 
 
 	/**********************************************************************************************
-	*	void* keyboard(void* simPtrPtr):	
-	*	Thread encargada de manejar inputs y eventos entre ellos, el teclado. 
+	*	void handle_key(world_t* sim, int key):	
+	*	Procesa una tecla segun la pantalla en la que se encuentra el usuario.
 	**********************************************************************************************/
-    void* keyboard(void* simPtrPtr);
+    void handle_key(world_t* sim, int key);
 
-    
 	/**********************************************************************************************
-	*	Datos Globales extraidos de display.c. Tienen como funcion permitir saber en que posicion 
-	* 	se encuentra el rectangulo de seleccion
+	*	selection_t get_selection(const world_t* sim):	
+	*	Devuelve el rectangulo (en cuadraditos) de la opcion seleccionada en el menu actual.
 	**********************************************************************************************/
-    extern selection_t SELECT_RETURN_TO_GAME ;
-    extern selection_t SELECT_PLAY;
-    extern selection_t SELECT_EXIT;
-    extern selection_t SELECT_LEADERBOARDS;
-    extern selection_t SELECT_SETTINGS;
-    extern selection_t SELECT_RETURN;
-    extern selection_t SELECT_NICKNAME;
-    extern selection_t SELECT_VOLUME;
-    extern selection_t SELECT_FROG1;
-    
+    selection_t get_selection(const world_t* sim);
 
 #endif /* KEYBOARD_SETTINGS_H */
-

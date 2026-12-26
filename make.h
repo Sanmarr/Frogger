@@ -5,28 +5,27 @@
 
 	/**********************************************************************************************
 	*	int allegro_init(world_t* sim):	
-	*	Funcion encargada de inicializar todas las librerias de allegro. De no ser posible, 
-	*	devuelve un 1 
+	*	Inicializa las librerias de allegro. De no ser posible, devuelve un 1. Si no hay un 
+	*	dispositivo de audio, el juego funciona sin sonido.
 	**********************************************************************************************/
     int allegro_init(world_t* sim);
+
+	/**********************************************************************************************
+	*	int load_images(world_t* sim):	
+	*	Carga todas las imagenes del juego. Se llama una sola vez. Devuelve 1 si falta alguna.
+	**********************************************************************************************/
+    int load_images(world_t* sim);
+
+	/**********************************************************************************************
+	*	void assign_images(world_t* sim):	
+	*	Asigna a cada objeto una de las imagenes ya cargadas (autos y camiones, al azar).
+	**********************************************************************************************/
+    void assign_images(world_t* sim);
     
 	/**********************************************************************************************
 	*	void destroy_allegro(world_t* sim):	
-	*	Funcion encargada de liberar los recursos por allegro inicializados en allegro_init
+	*	Libera todo lo reservado por allegro_init y load_images, aunque hayan fallado a la mitad.
 	**********************************************************************************************/
     void destroy_allegro(world_t* sim);
-
-	/**********************************************************************************************
-	*	void destruir_bitmaps(world_t* sim, int flag):	
-	*	Funcion encargada de liberar los recursos por allegro en los bitmaps de cada objeto
-	**********************************************************************************************/    
-    void destruir_bitmaps(world_t* sim, int flag);  
-    
-	/**********************************************************************************************
-	*	void destruir_bitmaps(world_t* sim, int flag):	
-	*	Funcion encargada de asignar un nuevo bitmap a los objetos del juego
-	**********************************************************************************************/ 
-    void resetBitmaps(world_t *sim);
-    
 
 #endif

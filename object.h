@@ -13,12 +13,13 @@
     #include <allegro5/allegro_ttf.h>
 #endif
 
+    #define MAX_REP 6           //cantidad maxima de copias de un mismo objeto
+
     typedef struct
     {
-        float* x;                //puntero a FLOAT (puntero a  primer elemento de un arreglo de floats)
+        float x[MAX_REP];       //coordenada x de cada copia del objeto en pantalla
         int y;                  //coordenada y
         float speed;            //velocidad (en cada vuelta, el objeto se movera "speed" veces a su derecha, acepta negaativos).
-        int separation;         //separación entre objetos del mismo tipo en pantalla
         int screen_rep;         //cantidad maxima de veces que se muestra en pantalla al mismo tiempo
         int cant_squares;       //variable que guarda el valor de la cantidad de cuadrados que ocupa en cada vehiculo
 #ifndef RASPI
@@ -29,11 +30,10 @@
 	//estructura para seleccionar opciones [cuadradito amarillo]
     typedef struct          
     {
-        int x_start;        //donde comienza coordenada x
-        int y_start;        //donde termina coordenada x
-        int x_end;          //donde empieza coordenada y
-        int y_end;          //donde termina coordenada y
-        int pressed;        //si se apreto o no
+        float x_start;      //donde comienza coordenada x (en cuadraditos)
+        float y_start;      //donde comienza coordenada y
+        float x_end;        //donde termina coordenada x
+        float y_end;        //donde termina coordenada y
     } selection_t;
 
     enum ON_OFF {OFF = 0, ON = 1};
@@ -43,7 +43,7 @@
     #define OBJ_MAX 10      
 	enum MYOBJECTS          
     {
-        FROG = 0, CAR1, CAR2, CAR3, CAR4, TRUCK, TORTU1, TORTU2, TRONCO1, TRONCO2, FROG2
+        FROG = 0, CAR1, CAR2, CAR3, CAR4, TRUCK, TORTU1, TORTU2, TRONCO1, TRONCO2
     };
    
 
