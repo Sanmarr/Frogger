@@ -1,0 +1,26 @@
+# Compilación
+*.o
+*.d
+*.out
+*.exe
+/Frogger
+
+# Generado por el juego (ranking)
+/HallOfFame.txt
+
+# Volcados de memoria y logs
+core
+core.*
+*.log
+
+# Editores e IDEs
+.vscode/
+.idea/
+nbproject/private/
+*.swp
+*~
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+.directory
